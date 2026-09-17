@@ -9,7 +9,7 @@ import pg from 'pg';
  * loader treats the workspace schema package as CommonJS and its named exports
  * fail to resolve. These queries are trivial enough not to need the ORM.
  */
-async function withClient<T>(
+export async function withClient<T>(
   fn: (client: pg.Client) => Promise<T>,
 ): Promise<T> {
   if (!process.env.DB_URL) {
@@ -28,11 +28,13 @@ async function withClient<T>(
  * Ensures the bill named `billName` has an (unpaid) payment row for the current
  * month, inserting one if it's missing.
  *
- * `createBill` only seeds a current-month payment when the due day hasn't passed
- * yet, and the `/actions` cron seeds ~5 days out, so a bill created in the last
- * days of the month otherwise has no current-month payment and drops out of the
- * household detail view's inner join. Seeding directly makes the household
- * detail filter assertions deterministic on every calendar day.
+ * `createBill` only seeds payments for occurrences inside its 45-day
+ * projection window, and `generate_due_payments` (SUN-35) is a pg_cron job
+ * this suite doesn't control the timing of, so a bill created in the last
+ * days of the month can otherwise have no current-month payment yet and
+ * drops out of the household detail view's inner join. Seeding directly
+ * makes the household detail filter assertions deterministic on every
+ * calendar day.
  *
  * Matches `getHouseholdDetail`'s join, which keys on month/year of `due_date`
  * (the day component is irrelevant there). Idempotent via the

@@ -3,16 +3,22 @@ on:
   push:
     branches: main
     paths:
-      - ./packages/db/src/**/*.ts
+      - packages/db/src/**/*.ts
+      - packages/db/drizzle/**/*.sql
   pull_request:
     paths:
-      - ./packages/db/src/**/*.ts
+      - packages/db/src/**/*.ts
+      - packages/db/drizzle/**/*.sql
 
 permissions:
   contents: read
 
 jobs:
   db:
+    # Only apply migrations on push to main - never against production for an
+    # arbitrary (possibly fork) pull_request. The pull_request trigger above
+    # exists solely to run check-migration below.
+    if: github.event_name == 'push'
     name: Drizzle Migrate
     runs-on: ubuntu-latest
     steps:
@@ -36,6 +42,8 @@ jobs:
           node-version: '24.x'
       - run: pnpm i --frozen-lockfile
       - run: cd packages/db && pnpm db:migrate
+        env:
+          DB_URL: ${{ secrets.DB_URL }}
   check-migration:
     if: github.event_name == 'pull_request'
     name: Check migration included

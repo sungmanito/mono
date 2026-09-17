@@ -51,7 +51,7 @@ export async function navigateAndLoginTo(url: string, page: Page) {
  * /dashboard/bills. That selector defaults to the newest month with any payment
  * rows — often a future all-pending month — so month-relative assertions need
  * to pin it explicitly. No-ops if the current month isn't an option (e.g. the
- * `/actions` cron hasn't seeded it yet), leaving the default selection.
+ * `generate_due_payments` hasn't seeded it yet), leaving the default selection.
  */
 export async function selectCurrentMonth(page: Page) {
   const label = new Date().toLocaleDateString(undefined, {

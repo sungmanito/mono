@@ -1,6 +1,7 @@
 import { query, form } from '$app/server';
 import { db } from '$lib/server/db';
 import { resolveNextDueDate } from '$lib/server/reminders';
+import { DEFAULT_RECURRENCE, occurrencesBetween } from '$lib/util/recurrence';
 import { exportedSchema as schema } from '@sungmanito/db';
 import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import { getUser, getUserHouseholds } from './common.remote';
@@ -192,6 +193,11 @@ export const getBillsByIds = query(type('string[]'), async (ids) => {
     );
 });
 
+// Matches generate_due_payments()'s default `horizon` (SUN-35) so a newly
+// created bill's initial payment rows are exactly what the next generator
+// run would have produced for it.
+const PAYMENT_PROJECTION_HORIZON_DAYS = 45;
+
 const billCreateValidator = type({
   name: 'string[]',
   householdId: ulidValidator.array(),
@@ -201,7 +207,8 @@ const billCreateValidator = type({
 });
 
 /**
- * Creates one or more bills with an initial payment for the current month.
+ * Creates one or more bills, seeding payment rows for every occurrence due
+ * within the next 45 days (SUN-35).
  */
 export const createBill = form(billCreateValidator, async (data) => {
   const userHouseholds = await getUserHouseholds();
@@ -238,14 +245,26 @@ export const createBill = form(billCreateValidator, async (data) => {
       )
       .returning();
 
-    // Create initial payment for bills due later in the current month
-    const paymentsToInsert = newBills
-      .filter((bill) => bill.dueDate >= today.getDate())
-      .map((bill) => ({
+    // Project each new bill's occurrences over the same horizon
+    // generate_due_payments() (SUN-35) uses, instead of inserting a single
+    // current-month row keyed off the legacy day-of-month `dueDate`. Every
+    // new bill is monthly for now - SUN-37 adds a recurrence picker to bill
+    // creation.
+    const horizonEnd = new Date(today);
+    horizonEnd.setDate(horizonEnd.getDate() + PAYMENT_PROJECTION_HORIZON_DAYS);
+
+    const paymentsToInsert = newBills.flatMap((bill) =>
+      occurrencesBetween(
+        bill.anchorDate,
+        DEFAULT_RECURRENCE,
+        today,
+        horizonEnd,
+      ).map((dueDate) => ({
         billId: bill.id,
-        dueDate: new Date(today.getFullYear(), today.getMonth(), bill.dueDate),
         householdId: bill.householdId,
-      }));
+        dueDate,
+      })),
+    );
 
     if (paymentsToInsert.length > 0) {
       await tx.insert(schema.payments).values(paymentsToInsert);

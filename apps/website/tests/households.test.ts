@@ -152,10 +152,11 @@ test('Household detail Unpaid/Paid filters reflect payment state', async ({
 }) => {
   // Self-seed instead of assuming the Default household already has unpaid
   // current-month bills (it might not: payments.test.ts pays some, and
-  // current-month payment rows only exist once a bill is created with a due
-  // day >= today or the /actions cron has run). Create a uniquely-named bill,
-  // seed its current-month payment row directly (see below), and assert the
-  // filters against that bill specifically.
+  // current-month payment rows only exist once a bill's occurrence falls
+  // inside createBill's or generate_due_payments' projection window - see
+  // db.ts). Create a uniquely-named bill, seed its current-month payment row
+  // directly (see below), and assert the filters against that bill
+  // specifically.
   const billName = `Detail Bill ${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   const openDefault = async () => {

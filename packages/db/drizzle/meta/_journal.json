@@ -15,6 +15,13 @@
       "when": 1788575466083,
       "tag": "0001_sun33_recurrence_anchor_date_due_date_rename",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1789619568630,
+      "tag": "0002_sun35_generate_due_payments",
+      "breakpoints": true
     }
   ]
 }

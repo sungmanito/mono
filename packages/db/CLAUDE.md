@@ -10,13 +10,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Run from this directory, or `pnpm --filter @sungmanito/db <script>` from repo root. Requires a `DB_URL` env var (loaded via `dotenv/config` in `drizzle.config.ts`).
 
-- `pnpm db:push` — `drizzle-kit push` (push schema directly to the DB)
+- `pnpm db:push` — `drizzle-kit push` (push schema directly to the DB; local/dev use only, see below)
 - `pnpm db:generate` — `drizzle-kit generate` (emit SQL migration files into `./drizzle`)
+- `pnpm db:migrate` — `drizzle-kit migrate` (apply every not-yet-applied file under `./drizzle`, in journal order, tracked in the DB's own migrations table)
 - `pnpm db:studio` — `drizzle-kit studio`
 
-No `build`, `lint`, `dev`, or `test` scripts are defined for this package. CI (`.github/workflows/db.yml`) runs `pnpm db:push` from this directory on every push to `main` that touches `packages/db/src/**/*.ts` — i.e. schema changes pushed to `main` apply directly to the database, there's no generate/review step in that workflow.
+No `build`, `lint`, `dev`, or `test` scripts are defined for this package. CI (`.github/workflows/db.yml`) runs `pnpm db:migrate` from this directory on every push to `main` that touches `packages/db/src/**/*.ts`, so both plain schema-diff migrations (`db:generate`) and hand-written `--custom` files (functions, triggers, `cron.schedule`, ...) apply automatically once merged — this closed the SUN-35 gap where hand-written SQL had no automated apply path.
 
-**`db:push` only diffs schema.** It never runs data backfills, or creates functions/triggers/cron jobs — those need hand-written SQL applied out of band (there is no `db:migrate` script or CI step that runs anything under `./drizzle` yet; see SUN-35 for closing this gap generally). `drizzle-kit generate --custom --name <descriptor>` creates an empty, journal-tracked SQL file under `./drizzle` for exactly this: write the migration by hand, then apply it yourself (e.g. `psql "$DB_URL" -f drizzle/<file>.sql`) **before** merging the matching schema change to `main` — otherwise `db:push` runs first, against a DB that doesn't have the data it needs yet (a `NOT NULL` column with no default on a non-empty table fails safely; an unrelated-looking column rename does not, and can be treated as drop-old/create-new instead, losing data). `0000_productive_stone_men.sql` predates this convention.
+**Author every schema change as a migration, not a live `db:push`.** `drizzle-kit generate --custom --name <descriptor>` creates an empty, journal-tracked SQL file under `./drizzle` for hand-written SQL (functions/triggers/cron/backfills) that `generate`'s diff can't produce; write it by hand, then merge it to `main` so `db:migrate` applies it in CI. `db:push` still exists for iterating against a local/dev DB, but pushing schema changes straight to a shared DB outside of a committed, `db:migrate`-applied file skips the ordering CI now guarantees (a `NOT NULL` column with no default on a non-empty table fails safely; an unrelated-looking column rename does not, and can be treated as drop-old/create-new instead, losing data). `0000_productive_stone_men.sql` predates this convention.
 
 **`--custom` migrations don't update the tracked snapshot.** `generate --custom` copies the previous `meta/NNNN_snapshot.json` forward unchanged rather than diffing it — by design, since it can't know what hand-written SQL will do. `0001` (SUN-33) carries real schema changes (new `bills` columns, a rename) inside a `--custom` file, so its snapshot is stale the moment that SQL is applied: it still shows `bills` without `recurrence`/`anchor_date` and `payments`/`bill_reminders` still with `for_month_d`. This is harmless for `db:push` (diffs live DB vs. the TS source directly, never touches `drizzle/`), but the next plain `drizzle-kit generate` will diff against that stale snapshot and re-propose 0001's changes as if they were new — review any such diff carefully before applying it.
 
@@ -40,6 +41,10 @@ No `build`, `lint`, `dev`, or `test` scripts are defined for this package. CI (`
 - `objects`, `buckets` — `src/tables/external/storage.ts`; live in a `storage` Postgres schema, mirroring Supabase Storage (referenced by `payments.proofImage`) — likewise not migrated here
 
 Most app-owned tables (`households`, `bills`) default their `id` to a Postgres-side `generate_ulid()` SQL function rather than a Drizzle-side default — that function is assumed to already exist in the target database, not defined in this package.
+
+### Payment-stub generation
+
+`generate_due_payments(horizon interval DEFAULT '45 days', p_bill_id text DEFAULT NULL, p_from date DEFAULT NULL)` (`drizzle/0002_sun35_generate_due_payments.sql`) is the single generator for `payments` stub rows: it projects every bill's occurrences (`anchor_date + k*recurrence`) out to `now() + horizon` and inserts any not already present (`ON CONFLICT (bill_id, due_date) DO NOTHING`), then records a `job_runs` row. Scheduled daily via `pg_cron` (`cron.schedule('generate-due-payments', ...)`, upserts by job name). `p_bill_id`/`p_from` let a caller re-project a single bill from a given date — used by `updateBill`'s schedule-edit reconciliation (SUN-41). `apps/website`'s `createBill` and the old `/actions` cron route no longer insert payment rows directly — see `apps/website/CLAUDE.md`. `apps/bill-aggregator`'s Deno edge function is a separate, not-yet-removed legacy generator (SUN-35 follow-up); its own Supabase-side schedule must be disabled by hand or it will keep inserting incorrect monthly-cadence stubs for non-monthly bills alongside this one.
 
 ## Consumers
 
