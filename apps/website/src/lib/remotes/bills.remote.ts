@@ -1,12 +1,35 @@
 import { query, form } from '$app/server';
 import { db } from '$lib/server/db';
-import { resolveNextDueDate } from '$lib/server/reminders';
 import { exportedSchema as schema } from '@sungmanito/db';
 import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import { getUser, getUserHouseholds } from './common.remote';
 import { getUserHouseholdBills } from './dashboard.remote';
 import { type } from 'arktype';
-import { optionalISODateValidator, ulidValidator } from '$lib/typesValidators';
+import {
+  anchorDateValidator,
+  optionalISODateValidator,
+  recurrenceValidator,
+  ulidValidator,
+} from '$lib/typesValidators';
+import {
+  nextOccurrenceOnOrAfter,
+  toPostgresInterval,
+} from '$lib/util/recurrence';
+
+/**
+ * The legacy `bills.due_date` (int day-of-month) column still backs the read
+ * queries until SUN-36 moves them onto `anchor_date`; keep it in sync with the
+ * anchor's day so those reads stay correct. Dropped with the column in SUN-39.
+ */
+const legacyDueDay = (anchorDate: Date) => anchorDate.getUTCDate();
+
+/** Today's UTC calendar day - `bills.anchor_date` / `payments.due_date` are dates. */
+const utcToday = () => {
+  const now = new Date();
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
+};
 
 export const getUserBills = query(async () => {
   const user = await getUser();
@@ -195,13 +218,15 @@ export const getBillsByIds = query(type('string[]'), async (ids) => {
 const billCreateValidator = type({
   name: 'string[]',
   householdId: ulidValidator.array(),
-  dueDate: 'string.numeric.parse[]',
+  recurrence: recurrenceValidator.array(),
+  anchorDate: anchorDateValidator.array(),
   amount: 'string.numeric.parse[]',
   currency: 'string[]',
 });
 
 /**
- * Creates one or more bills with an initial payment for the current month.
+ * Creates one or more bills, with an initial payment if the bill's next
+ * occurrence falls later in the current month.
  */
 export const createBill = form(billCreateValidator, async (data) => {
   const userHouseholds = await getUserHouseholds();
@@ -209,7 +234,8 @@ export const createBill = form(billCreateValidator, async (data) => {
 
   const names = data['name'];
   const householdIdsInput = data['householdId'];
-  const dueDates = data['dueDate'];
+  const recurrences = data['recurrence'];
+  const anchorDates = data['anchorDate'];
   const amounts = data['amount'];
   const currencies = data['currency'];
 
@@ -218,7 +244,14 @@ export const createBill = form(billCreateValidator, async (data) => {
     throw new Error('Cannot add bill to a household you are not a member of');
   }
 
-  const today = new Date();
+  if (
+    recurrences.length !== names.length ||
+    anchorDates.length !== names.length
+  ) {
+    throw new Error('Every bill needs a recurrence and a first due date');
+  }
+
+  const today = utcToday();
 
   const bills = await db.transaction(async (tx) => {
     const newBills = await tx
@@ -227,25 +260,36 @@ export const createBill = form(billCreateValidator, async (data) => {
         Array.from({ length: names.length }, (_, i) => ({
           billName: names[i],
           householdId: householdIdsInput[i],
-          dueDate: dueDates[i],
-          // recurrence isn't set here - defaults to monthly ('1 mon'). SUN-37
-          // adds a recurrence picker to bill creation; until then every new
-          // bill is monthly, anchored on its day-of-month due date.
-          anchorDate: resolveNextDueDate(dueDates[i], today),
+          recurrence: toPostgresInterval(recurrences[i]),
+          anchorDate: anchorDates[i],
+          dueDate: legacyDueDay(anchorDates[i]),
           amount: amounts[i] > 0 ? amounts[i] : undefined,
           currency: currencies[i] || 'USD',
         })),
       )
       .returning();
 
-    // Create initial payment for bills due later in the current month
-    const paymentsToInsert = newBills
-      .filter((bill) => bill.dueDate >= today.getDate())
-      .map((bill) => ({
-        billId: bill.id,
-        dueDate: new Date(today.getFullYear(), today.getMonth(), bill.dueDate),
-        householdId: bill.householdId,
-      }));
+    // Create an initial payment for bills whose next occurrence is later in
+    // the current month. (SUN-35 replaces this with the shared projection.)
+    const paymentsToInsert = newBills.flatMap((bill, i) => {
+      const next = nextOccurrenceOnOrAfter(
+        anchorDates[i],
+        recurrences[i],
+        today,
+      );
+      const sameMonth =
+        next.getUTCFullYear() === today.getUTCFullYear() &&
+        next.getUTCMonth() === today.getUTCMonth();
+      return sameMonth
+        ? [
+            {
+              billId: bill.id,
+              dueDate: next,
+              householdId: bill.householdId,
+            },
+          ]
+        : [];
+    });
 
     if (paymentsToInsert.length > 0) {
       await tx.insert(schema.payments).values(paymentsToInsert);
@@ -271,7 +315,8 @@ const billUpdateValidator = type({
   billId: 'string',
   billName: 'string',
   householdId: 'string',
-  dueDate: 'string',
+  recurrence: recurrenceValidator,
+  anchorDate: anchorDateValidator,
   'amount?': 'string',
   'currency?': 'string',
 });
@@ -286,16 +331,15 @@ export const updateBill = form(billUpdateValidator, async (data) => {
     throw new Error('Not authorized to update this bill');
   }
 
-  const dueDate = Number(data['dueDate']);
-  if (dueDate < 1 || dueDate > 28) {
-    throw new Error('Due date must be between 1 and 28');
-  }
-
   const [updated] = await db
     .update(schema.bills)
     .set({
       billName: data['billName'],
-      dueDate,
+      // Persist the new schedule as-is. Reconciling existing payment stubs
+      // with it is SUN-41.
+      recurrence: toPostgresInterval(data['recurrence']),
+      anchorDate: data['anchorDate'],
+      dueDate: legacyDueDay(data['anchorDate']),
       householdId: data['householdId'],
       amount: data['amount'] ? Number(data['amount']) : undefined,
       currency: data['currency'] ? data['currency'].toUpperCase() : undefined,
@@ -324,7 +368,8 @@ const billsBatchUpdateValidator = type({
   billsId: 'string[]',
   billsName: 'string[]',
   billsHouseholdId: 'string[]',
-  billsDueDate: 'string[]',
+  billsRecurrence: recurrenceValidator.array(),
+  billsAnchorDate: anchorDateValidator.array(),
   billsAmount: 'string[]',
 });
 
@@ -338,8 +383,13 @@ export const updateBills = form(billsBatchUpdateValidator, async (data) => {
   const ids = data['billsId'];
   const names = data['billsName'];
   const householdIds = data['billsHouseholdId'];
-  const dueDates = data['billsDueDate'].map(Number);
+  const recurrences = data['billsRecurrence'];
+  const anchorDates = data['billsAnchorDate'];
   const amounts = data['billsAmount'].map(Number);
+
+  if (recurrences.length !== ids.length || anchorDates.length !== ids.length) {
+    throw new Error('Every bill needs a recurrence and a first due date');
+  }
 
   // Validate all household IDs belong to the user
   if (!householdIds.every((id) => userHouseholdIds.includes(id))) {
@@ -354,7 +404,9 @@ export const updateBills = form(billsBatchUpdateValidator, async (data) => {
         .set({
           billName: names[i],
           householdId: householdIds[i],
-          dueDate: dueDates[i],
+          recurrence: toPostgresInterval(recurrences[i]),
+          anchorDate: anchorDates[i],
+          dueDate: legacyDueDay(anchorDates[i]),
           amount: amounts[i],
         })
         .where(

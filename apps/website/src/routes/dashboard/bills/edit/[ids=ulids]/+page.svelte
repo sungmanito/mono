@@ -7,6 +7,8 @@
   import Button from '$components/button/button.svelte';
   import { XIcon } from 'lucide-svelte';
   import FormLabel from '$components/formLabel/formLabel.svelte';
+  import RecurrencePicker from '$components/recurrencePicker/recurrencePicker.svelte';
+  import { formatAnchorDate, fromPostgresInterval } from '$lib/util/recurrence';
   import { page } from '$app/state';
   import {
     getBillsByIds,
@@ -86,19 +88,12 @@
             </select>
           </FormLabel>
 
-          <FormLabel label="Due date">
-            <input
-              class="input"
-              type="number"
-              name="billsDueDate[]"
-              value={bill.dueDate}
-              min="1"
-              max="28"
-              step="1"
-              inputmode="numeric"
-              required
-            />
-          </FormLabel>
+          <RecurrencePicker
+            recurrence={fromPostgresInterval(bill.recurrence)}
+            anchorDate={formatAnchorDate(bill.anchorDate)}
+            recurrenceName="billsRecurrence[]"
+            anchorDateName="billsAnchorDate[]"
+          />
           <FormLabel label="Amount">
             <input
               class="input"
