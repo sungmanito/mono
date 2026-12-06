@@ -4,7 +4,8 @@ import { base } from './common';
 export const baseBillValidator = type({
   id: base.ulid,
   name: 'string',
-  dueDate: base.dueDate,
+  recurrence: base.recurrence,
+  anchorDate: base.anchorDate,
   householdId: base.ulid,
   'notes?': 'string',
   'amount?': 'number>0',

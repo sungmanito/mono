@@ -6,6 +6,8 @@
   import Header from '$lib/components/header/header.svelte';
   import { XIcon } from 'lucide-svelte';
   import Currency from '$lib/components/currency/currency.svelte';
+  import RecurrencePicker from '$lib/components/recurrencePicker/recurrencePicker.svelte';
+  import { formatAnchorDate, fromPostgresInterval } from '$lib/util/recurrence';
   import { getBill, updateBill } from '$lib/remotes/bills.remote';
   import { getUserHouseholds } from '$lib/remotes/common.remote';
 
@@ -62,7 +64,7 @@
         {/if}
       {/snippet}
     </Header>
-    <section class="grid grid-cols-5 gap-3">
+    <section class="grid grid-cols-6 gap-3">
       <div>
         <FormLabel label="Bill name">
           <input
@@ -91,19 +93,11 @@
           </select>
         </FormLabel>
       </div>
-      <div>
-        <FormLabel label="Due Date">
-          <input
-            type="number"
-            name="dueDate"
-            class="input"
-            required
-            min="1"
-            max="28"
-            value={bill?.dueDate}
-          />
-        </FormLabel>
-      </div>
+      <RecurrencePicker
+        class="col-span-2"
+        recurrence={fromPostgresInterval(bill.recurrence)}
+        anchorDate={formatAnchorDate(bill.anchorDate)}
+      />
       <div>
         <FormLabel label="Amount">
           <input
@@ -120,7 +114,7 @@
           <Currency selected={bill.currency} name="currency" />
         </FormLabel>
       </div>
-      <div class="col-span-3 flex justify-end gap-3">
+      <div class="col-span-6 flex justify-end gap-3">
         {#if component}
           <Button
             type="button"

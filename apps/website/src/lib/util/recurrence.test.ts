@@ -3,9 +3,13 @@ import {
   DEFAULT_RECURRENCE,
   RECURRENCE_PRESETS,
   RecurrenceError,
+  MAX_ANCHOR_DAY,
+  formatAnchorDate,
   formatDuration,
+  fromPostgresInterval,
   nextOccurrenceOnOrAfter,
   occurrencesBetween,
+  parseAnchorDate,
   parseDuration,
   toPostgresInterval,
   type Duration,
@@ -92,6 +96,72 @@ describe('toPostgresInterval', () => {
     expect(() =>
       toPostgresInterval({ unit: 'month', count: 0 } as Duration),
     ).toThrow(RecurrenceError);
+  });
+});
+
+describe('fromPostgresInterval', () => {
+  it.each([
+    ['1 mon', 'P1M'],
+    ['2 mons', 'P2M'],
+    ['3 mons', 'P3M'],
+    ['6 mons', 'P6M'],
+    ['1 year', 'P1Y'],
+    ['2 years', 'P2Y'],
+    ['1 day', 'P1D'],
+    ['7 days', 'P7D'],
+    ['14 days', 'P14D'],
+    ['1 year 6 mons', 'P18M'],
+    ['P3M', 'P3M'],
+    ['P2W', 'P14D'],
+    ['P1Y6M', 'P18M'],
+  ])('maps %s to %s', (input, expected) => {
+    expect(fromPostgresInterval(input)).toBe(expected);
+  });
+
+  it('round-trips every preset through toPostgresInterval', () => {
+    for (const preset of RECURRENCE_PRESETS) {
+      expect(fromPostgresInterval(toPostgresInterval(preset.iso))).toBe(
+        preset.iso,
+      );
+    }
+  });
+
+  it.each([
+    ['empty', ''],
+    ['bare P', 'P'],
+    ['zero', '00:00:00'],
+    ['time component', '1 day 02:00:00'],
+    ['mixed months and days', '1 mon 2 days'],
+    ['unknown unit', '3 fortnights'],
+  ])('rejects %s', (_label, input) => {
+    expect(() => fromPostgresInterval(input)).toThrow(RecurrenceError);
+  });
+});
+
+describe('parseAnchorDate', () => {
+  it('parses a YYYY-MM-DD date to UTC midnight', () => {
+    expect(parseAnchorDate('2026-11-16')).toEqual(utc('2026-11-16'));
+  });
+
+  it(`accepts day ${MAX_ANCHOR_DAY} and rejects anything later`, () => {
+    expect(() => parseAnchorDate('2026-01-28')).not.toThrow();
+    expect(() => parseAnchorDate('2026-01-29')).toThrow(RecurrenceError);
+    expect(() => parseAnchorDate('2026-01-31')).toThrow(RecurrenceError);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['day of month only', '16'],
+    ['impossible date', '2026-02-30'],
+    ['bad month', '2026-13-01'],
+    ['day zero', '2026-01-00'],
+    ['timestamp', '2026-11-16T00:00:00Z'],
+  ])('rejects %s', (_label, input) => {
+    expect(() => parseAnchorDate(input)).toThrow(RecurrenceError);
+  });
+
+  it('round-trips through formatAnchorDate', () => {
+    expect(formatAnchorDate(parseAnchorDate('2027-02-05'))).toBe('2027-02-05');
   });
 });
 

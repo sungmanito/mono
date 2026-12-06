@@ -3,6 +3,9 @@
   import FormLabel from '$lib/components/formLabel/formLabel.svelte';
   import Header from '$lib/components/header/header.svelte';
   import Currency from '$components/currency/currency.svelte';
+  import RecurrencePicker from '$components/recurrencePicker/recurrencePicker.svelte';
+  import { nextAnchorForDay } from '$components/recurrencePicker/pickerState';
+  import { DEFAULT_RECURRENCE } from '$lib/util/recurrence';
   import { XCircleIcon, XIcon } from 'lucide-svelte';
   import { createBill, getUserBills } from '$lib/remotes/bills.remote';
   import { getUserHouseholds } from '$lib/remotes/common.remote';
@@ -11,7 +14,8 @@
 
   const _tmpBillValidator = type({
     name: 'string',
-    dueDate: '1<=number<=28',
+    recurrence: 'string',
+    anchorDate: 'string',
     household: 'string',
     'amount?': 'number>0',
     'currency?': 'string>=3',
@@ -24,11 +28,21 @@
 
   type BillTmp = (typeof _tmpBillValidator)['infer'];
 
+  /** New bills default to monthly on the 1st, as before the picker. */
+  const defaultSchedule = (day = 1) => ({
+    recurrence: DEFAULT_RECURRENCE,
+    anchorDate: nextAnchorForDay(day),
+  });
+
   // Parse initial bills from URL search params (e.g. ?household-id[]=abc)
   const initialBillsFromUrl: BillTmp[] = (() => {
     const ids = page.url.searchParams.getAll('household-id[]');
     if (ids.length > 0) {
-      return ids.map((id) => ({ name: '', dueDate: 1, household: id }));
+      return ids.map((id) => ({
+        name: '',
+        ...defaultSchedule(),
+        household: id,
+      }));
     }
     return [];
   })();
@@ -36,7 +50,15 @@
   let bills: BillTmp[] = $state(
     initialBillsFromUrl.length > 0
       ? initialBillsFromUrl
-      : [{ name: '', dueDate: 1, household: '', amount: 0, currency: 'USD' }],
+      : [
+          {
+            name: '',
+            ...defaultSchedule(),
+            household: '',
+            amount: 0,
+            currency: 'USD',
+          },
+        ],
   );
 
   let hasDrag = $state(false);
@@ -75,13 +97,16 @@
               .map((r) => r.split(','))
               .filter((c) => c.every((cc) => cc !== ''));
 
+            // Rows are `name,dueDate` (day of month). Imported bills are
+            // monthly on that day; change the cadence in the picker.
             const b = values.map((r) => {
               let [name, dueDate] = r;
               let dueDateN = Number(dueDate);
-              if (isNaN(dueDateN)) dueDateN = 1;
+              if (!Number.isInteger(dueDateN) || dueDateN < 1 || dueDateN > 28)
+                dueDateN = 1;
               return {
                 name,
-                dueDate: dueDateN,
+                ...defaultSchedule(dueDateN),
                 household: '',
               } satisfies BillTmp;
             });
@@ -102,9 +127,9 @@
       {/snippet}
     </Header>
     <section
-      class="grid grid-cols-[repeat(5,1fr)_minmax(20px,min-content)] gap-3"
+      class="grid grid-cols-[repeat(6,1fr)_minmax(20px,min-content)] gap-3"
     >
-      {#each bills as bill, i}
+      {#each bills as bill, i (bill)}
         <div class="col-start-1">
           <FormLabel label="Name">
             <input
@@ -135,20 +160,13 @@
             </select>
           </FormLabel>
         </div>
-        <div>
-          <FormLabel label="Due date">
-            <input
-              class="input"
-              name="dueDate[]"
-              type="number"
-              min="1"
-              max="28"
-              required
-              placeholder="Due date between 1 and 28"
-              value={bill.dueDate}
-            />
-          </FormLabel>
-        </div>
+        <RecurrencePicker
+          class="col-span-2"
+          bind:recurrence={bill.recurrence}
+          bind:anchorDate={bill.anchorDate}
+          recurrenceName="recurrence[]"
+          anchorDateName="anchorDate[]"
+        />
         <div>
           <FormLabel label="Amount">
             <input
@@ -174,7 +192,7 @@
                   bills = bills.concat({
                     name: '',
                     household: '',
-                    dueDate: 1,
+                    ...defaultSchedule(),
                     amount: 0,
                     currency: bills[bills.length - 1].currency,
                   });
@@ -197,7 +215,7 @@
           </div>
         </div>
       {/each}
-      <div class="col-span-4 flex justify-end gap-3">
+      <div class="col-span-5 flex justify-end gap-3">
         {#if component}
           <Button variant="filled" type="button" onclick={() => onclose()}>
             Close
