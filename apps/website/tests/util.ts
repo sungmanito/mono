@@ -64,6 +64,13 @@ export async function selectCurrentMonth(page: Page) {
   const option = select.locator('option', { hasText: label });
   if ((await option.count()) > 0) {
     await select.selectOption({ label });
+    // The bill list is an async derivation of the selected month: until the
+    // new month's query resolves, the page keeps rendering the previous
+    // month's rows. Wait for the page to commit to the new month so callers
+    // don't act on stale rows from the default (often future) month.
+    await expect(
+      page.getByText(`Showing all bills for ${label}`),
+    ).toBeVisible();
   }
 }
 
