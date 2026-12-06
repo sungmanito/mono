@@ -5,7 +5,9 @@ on:
 jobs:
   run-e2es:
     if: github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success'
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.55 has no Chromium build for Ubuntu 26.04 (SUN-42).
+    # Unpin once Playwright is on >= 1.61 (SUN-43).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
