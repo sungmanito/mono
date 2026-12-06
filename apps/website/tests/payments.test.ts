@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { navigateAndLoginTo, dragAndDropFile } from './util';
+import { dragAndDropFile, selectCurrentMonth } from './util';
+import { ensureCurrentMonthPayment } from './db';
 
 function billRow(page: Page, billName: string) {
   return page.getByRole('listitem').filter({ hasText: billName });
@@ -56,20 +57,34 @@ async function markPaid(
   ).toBeVisible();
 }
 
-test.beforeEach(async ({ page }) => {
-  await navigateAndLoginTo('/dashboard/bills', page);
+/**
+ * Opens /dashboard/bills on the current month. The Month selector defaults to
+ * the newest month with any payment rows, which is often a future month where
+ * only some bills have been seeded yet; a bill without a payment row there has
+ * no "Mark as paid" button. Seeding the current month first guarantees the
+ * option exists and both rows under test are actionable.
+ */
+async function openBillsOnCurrentMonth(page: Page) {
+  await page.goto('/dashboard/bills');
   await expect(
     page.getByRole('heading', { name: 'Bills & Payments' }),
   ).toBeVisible();
+  await selectCurrentMonth(page);
+}
+
+test.beforeAll(async () => {
+  await ensureCurrentMonthPayment('Credit Card');
+  await ensureCurrentMonthPayment('Student Loans');
+});
+
+test.beforeEach(async ({ page }) => {
+  await openBillsOnCurrentMonth(page);
 });
 
 test.afterEach(async ({ page }) => {
   // Reset both rows to unpaid so each spec starts from the same state
   // regardless of run order (this used to be a separate "cleanup" test).
-  await page.goto('/dashboard/bills');
-  await expect(
-    page.getByRole('heading', { name: 'Bills & Payments' }),
-  ).toBeVisible();
+  await openBillsOnCurrentMonth(page);
   await ensureUnpaid(page, 'Credit Card');
   await ensureUnpaid(page, 'Student Loans');
 });
