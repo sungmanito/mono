@@ -3,30 +3,20 @@ name: Playwright Tests
 on:
   deployment_status:
 jobs:
-  run-e2es:
+  install:
     if: github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success'
+    uses: ./.github/workflows/install.yml
+    with:
+      # Must match run-e2es' runner so the node_modules cache key lines up.
+      runs-on: ubuntu-24.04
+  run-e2es:
+    needs: install
     # Pinned: Playwright 1.55 has no Chromium build for Ubuntu 26.04 (SUN-42).
     # Unpin once Playwright is on >= 1.61 (SUN-43).
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
-        name: Setup PNPM cache
-        id: npm-cache
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-            ${{ runner.os }}-pnpm-store-
-            ${{ runner.os }}-pnpm-
-      - uses: pnpm/action-setup@v6
-        name: Install PNPM
-
-      - uses: actions/setup-node@v7
-        name: Setup Node
-        with:
-          node-version: '24.x'
+      - uses: ./.github/actions/setup-pnpm
 
       - uses: actions/cache/restore@v6
         name: Restore Playwright from Cache
@@ -38,15 +28,6 @@ jobs:
             ${{ runner.os }}-playwright-store-${{ hashFiles('**/pnpm-lock.yaml') }}
             ${{ runner.os }}-playwright-store-
             ${{ runner.os }}-playwright-
-
-      - name: Install packages
-        if: steps.npm-cache.outputs.cache-hit != 'true'
-        run: pnpm i --frozen-lockfile
-      - uses: actions/cache/save@v6
-        if: steps.npm-cache.outputs.cache-hit != 'true'
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Install Playwright
         run: cd apps/website && pnpx playwright install --with-deps && pnpm exec playwright install chromium
