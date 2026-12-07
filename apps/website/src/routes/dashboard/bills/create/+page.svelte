@@ -91,6 +91,8 @@
     ondrop={async (e) => {
       e.preventDefault();
       if (e.dataTransfer && e.dataTransfer.items) {
+        // Collect skipped-row errors across every file in this drop.
+        const errors: string[] = [];
         for (let i of Array.from(e.dataTransfer.items)) {
           const f = i.getAsFile();
           if (f && f.type === 'text/csv') {
@@ -105,7 +107,6 @@
             // a day the schedule can't hold are skipped and reported rather
             // than silently moved to another day.
             const b: BillTmp[] = [];
-            const errors: string[] = [];
             for (const [name, dueDate] of values) {
               const day = Number(dueDate);
               if (!Number.isInteger(day) || day < 1 || day > MAX_ANCHOR_DAY) {
@@ -116,10 +117,10 @@
               }
               b.push({ name, ...defaultSchedule(day), household: '' });
             }
-            importErrors = errors;
             bills = bills.concat(b);
           }
         }
+        importErrors = errors;
       }
     }}
   >
@@ -137,7 +138,7 @@
       <div class="mb-3 text-sm text-error-500" role="alert">
         <p>Some CSV rows were not imported:</p>
         <ul class="list-disc pl-5">
-          {#each importErrors as error (error)}
+          {#each importErrors as error, i (i)}
             <li>{error}</li>
           {/each}
         </ul>
