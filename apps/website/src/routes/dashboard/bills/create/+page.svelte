@@ -5,7 +5,7 @@
   import Currency from '$components/currency/currency.svelte';
   import RecurrencePicker from '$components/recurrencePicker/recurrencePicker.svelte';
   import { nextAnchorForDay } from '$components/recurrencePicker/pickerState';
-  import { DEFAULT_RECURRENCE } from '$lib/util/recurrence';
+  import { DEFAULT_RECURRENCE, MAX_ANCHOR_DAY } from '$lib/util/recurrence';
   import { XCircleIcon, XIcon } from 'lucide-svelte';
   import { createBill, getUserBills } from '$lib/remotes/bills.remote';
   import { getUserHouseholds } from '$lib/remotes/common.remote';
@@ -62,6 +62,9 @@
   );
 
   let hasDrag = $state(false);
+
+  /** CSV rows skipped because their due day can't be scheduled (1–28 only). */
+  let importErrors: string[] = $state([]);
 </script>
 
 <svelte:boundary>
@@ -98,18 +101,22 @@
               .filter((c) => c.every((cc) => cc !== ''));
 
             // Rows are `name,dueDate` (day of month). Imported bills are
-            // monthly on that day; change the cadence in the picker.
-            const b = values.map((r) => {
-              let [name, dueDate] = r;
-              let dueDateN = Number(dueDate);
-              if (!Number.isInteger(dueDateN) || dueDateN < 1 || dueDateN > 28)
-                dueDateN = 1;
-              return {
-                name,
-                ...defaultSchedule(dueDateN),
-                household: '',
-              } satisfies BillTmp;
-            });
+            // monthly on that day; change the cadence in the picker. Rows with
+            // a day the schedule can't hold are skipped and reported rather
+            // than silently moved to another day.
+            const b: BillTmp[] = [];
+            const errors: string[] = [];
+            for (const [name, dueDate] of values) {
+              const day = Number(dueDate);
+              if (!Number.isInteger(day) || day < 1 || day > MAX_ANCHOR_DAY) {
+                errors.push(
+                  `"${name}": due day "${dueDate}" must be a whole number from 1 to ${MAX_ANCHOR_DAY}`,
+                );
+                continue;
+              }
+              b.push({ name, ...defaultSchedule(day), household: '' });
+            }
+            importErrors = errors;
             bills = bills.concat(b);
           }
         }
@@ -126,6 +133,16 @@
         {/if}
       {/snippet}
     </Header>
+    {#if importErrors.length > 0}
+      <div class="mb-3 text-sm text-error-500" role="alert">
+        <p>Some CSV rows were not imported:</p>
+        <ul class="list-disc pl-5">
+          {#each importErrors as error (error)}
+            <li>{error}</li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
     <section
       class="grid grid-cols-[repeat(6,1fr)_minmax(20px,min-content)] gap-3"
     >

@@ -97,9 +97,9 @@ test.describe.serial('bill creation lifecycle', () => {
         .nth(i)
         .selectOption({ index: Math.ceil(Math.random() * 2) });
       await page
-        .getByLabel('Due date')
+        .getByLabel('Due day')
         .nth(i)
-        .fill((i + 1).toString());
+        .selectOption((i + 1).toString());
     }
 
     await page.getByRole('dialog').getByRole('button', { name: 'Add' }).click();
@@ -169,20 +169,20 @@ test.describe.serial('bill creation lifecycle', () => {
     await expect(
       page.getByRole('dialog').getByRole('heading', { name: 'Edit Bills' }),
     ).toBeVisible();
-    await expect(page.getByLabel('Due date')).toHaveCount(2);
+    await expect(page.getByLabel('Due day')).toHaveCount(2);
 
     // The edit form's bill order isn't guaranteed to match the order bills
-    // were selected in, so scope each due-date fill to its own bill section.
+    // were selected in, so scope each due-day selection to its own bill section.
     await page
       .getByRole('dialog')
       .locator('.variant-ghost-surface', { hasText: firstBillName! })
-      .getByLabel('Due date')
-      .fill('15');
+      .getByLabel('Due day')
+      .selectOption('15');
     await page
       .getByRole('dialog')
       .locator('.variant-ghost-surface', { hasText: secondBillName! })
-      .getByLabel('Due date')
-      .fill('16');
+      .getByLabel('Due day')
+      .selectOption('16');
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Save' })
