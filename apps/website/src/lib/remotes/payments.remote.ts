@@ -6,7 +6,17 @@ import { allowedImageTypes } from '$utils/images';
 import schema from '@sungmanito/db';
 import { error } from '@sveltejs/kit';
 import { type } from 'arktype';
-import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  gte,
+  inArray,
+  lt,
+  sql,
+} from 'drizzle-orm';
+import { monthWindow } from '$utils/occurrences';
 import { getUser, getUserHouseholds } from './common.remote';
 import { getUserHouseholdBills } from './dashboard.remote';
 import { getImageIdByPath } from './images.remote';
@@ -39,8 +49,7 @@ export const getCurrentPayments = query(
   optionalISODateValidator,
   async (date) => {
     const userHouseholds = await getUserHouseholds();
-    const isoDate = (date ? new Date(date) : new Date()).toISOString();
-    const [isoYear, isoMonth] = isoDate.split('T')[0].split('-').map(Number);
+    const window = monthWindow(date ? new Date(date) : new Date());
 
     return db
       .select({
@@ -60,8 +69,10 @@ export const getCurrentPayments = query(
             schema.payments.householdId,
             userHouseholds.map((h) => h.id),
           ),
-          eq(sql`extract('month' from ${schema.payments.dueDate})`, isoMonth),
-          eq(sql`extract(YEAR from ${schema.payments.dueDate})`, isoYear),
+          // Every stub in the month - a bill with several occurrences in the
+          // month (e.g. weekly) legitimately returns several rows.
+          gte(schema.payments.dueDate, window.from),
+          lt(schema.payments.dueDate, window.to),
         ),
       )
       .orderBy(schema.payments.dueDate);

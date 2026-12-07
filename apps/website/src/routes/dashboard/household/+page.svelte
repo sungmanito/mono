@@ -8,6 +8,11 @@
   import CreateHouseholdComponent from './create/+page.svelte';
   import Expandable from '$lib/components/expandable/expandable.svelte';
   import { formatNumber } from '$lib/util/numbers';
+  import { monthWindow, utcToday } from '$lib/util/occurrences';
+  import {
+    fromPostgresInterval,
+    nextOccurrenceOnOrAfter,
+  } from '$lib/util/recurrence';
   import {
     getUserHouseholdsWithBillCount,
     getUserHouseholdsWithMembers,
@@ -49,19 +54,17 @@
     0,
   )}
   {@const upcoming = Object.values(billsMap).reduce((all, cur) => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayMs = today.getTime();
+    // Bills with an occurrence still to come this month (after today).
+    const today = utcToday();
+    const tomorrow = new Date(today.getTime() + 86_400_000);
+    const { to } = monthWindow(today);
     for (const bill of cur) {
-      const dueDate = new Date(
-        today.getFullYear(),
-        today.getMonth(),
-        bill.dueDate,
+      const next = nextOccurrenceOnOrAfter(
+        bill.anchorDate,
+        fromPostgresInterval(bill.recurrence),
+        tomorrow,
       );
-      if (dueDate.getTime() <= todayMs) {
-        dueDate.setMonth(dueDate.getMonth() + 1);
-      }
-      if (dueDate.getTime() > todayMs) all += 1;
+      if (next.getTime() < to.getTime()) all += 1;
     }
     return all;
   }, 0)}

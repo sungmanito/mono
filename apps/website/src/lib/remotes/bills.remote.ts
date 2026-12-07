@@ -1,7 +1,16 @@
 import { query, form } from '$app/server';
 import { db } from '$lib/server/db';
 import { exportedSchema as schema } from '@sungmanito/db';
-import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  gte,
+  inArray,
+  lt,
+  sql,
+} from 'drizzle-orm';
 import { getUser, getUserHouseholds } from './common.remote';
 import { getUserHouseholdBills } from './dashboard.remote';
 import { type } from 'arktype';
@@ -15,21 +24,18 @@ import {
   nextOccurrenceOnOrAfter,
   toPostgresInterval,
 } from '$lib/util/recurrence';
+import {
+  billOccurrencesInWindow,
+  monthWindow,
+  utcToday,
+} from '$lib/util/occurrences';
 
 /**
- * The legacy `bills.due_date` (int day-of-month) column still backs the read
- * queries until SUN-36 moves them onto `anchor_date`; keep it in sync with the
- * anchor's day so those reads stay correct. Dropped with the column in SUN-39.
+ * The legacy `bills.due_date` (int day-of-month) column is no longer read
+ * (SUN-36), but it's still NOT NULL - keep it in sync with the anchor's day
+ * until SUN-39 drops the column.
  */
 const legacyDueDay = (anchorDate: Date) => anchorDate.getUTCDate();
-
-/** Today's UTC calendar day - `bills.anchor_date` / `payments.due_date` are dates. */
-const utcToday = () => {
-  const now = new Date();
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-  );
-};
 
 export const getUserBills = query(async () => {
   const user = await getUser();
@@ -55,33 +61,35 @@ export const getUserBills = query(async () => {
           eq(schema.usersToHouseholds.userId, user.id),
         ),
       )
-      // Some ordering to more normalize the results.
-      .orderBy(schema.bills.dueDate)
+      // Order by the anchor's day-of-month (the due day for monthly bills),
+      // then name, to more normalize the results.
+      .orderBy(
+        sql`extract(day from ${schema.bills.anchorDate})`,
+        asc(schema.bills.billName),
+      )
   );
 });
 
 /**
- * Fetches all of the current user's bills joined with their payment status
- * for the given month (defaults to the current month), grouped by household.
- * A bill with no payment row yet for the month is "upcoming" (or "overdue"
- * once its due date has passed) rather than being excluded.
+ * Fetches the current user's bills as one row per occurrence in the given
+ * month (defaults to the current month), grouped by household.
+ *
+ * A bill only appears in the months it's actually due, and appears once per
+ * occurrence - a weekly bill shows every week, a quarterly bill only in its
+ * quarter months. Each row carries its payment stub when one exists; an
+ * occurrence with no stub yet still shows as "upcoming" (or "overdue" once its
+ * date has passed). See `billOccurrencesInWindow`.
  */
 export const getUserBillsWithPaymentStatus = query(
   optionalISODateValidator,
   async (date) => {
     const user = await getUser();
-    const targetDate = date ? new Date(date) : new Date();
-    const month = targetDate.getUTCMonth() + 1;
-    const year = targetDate.getUTCFullYear();
+    const window = monthWindow(date ? new Date(date) : new Date());
 
-    const rows = await db
+    const bills = await db
       .select({
         ...getTableColumns(schema.bills),
         householdName: schema.households.name,
-        payment: schema.payments,
-        status: sql<
-          'overdue' | 'upcoming' | 'paid'
-        >`case when ${schema.payments.paidAt} is not null then 'paid'::text when make_date(${year}, ${month}, ${schema.bills.dueDate}) < now() then 'overdue'::text else 'upcoming'::text end`,
       })
       .from(schema.bills)
       .innerJoin(
@@ -95,15 +103,26 @@ export const getUserBillsWithPaymentStatus = query(
           eq(schema.usersToHouseholds.householdId, schema.households.id),
         ),
       )
-      .leftJoin(
-        schema.payments,
-        and(
-          eq(sql`extract('month' from ${schema.payments.dueDate})`, month),
-          eq(sql`extract('year' from ${schema.payments.dueDate})`, year),
-          eq(schema.payments.billId, schema.bills.id),
-        ),
-      )
-      .orderBy(asc(schema.bills.dueDate));
+      .orderBy(asc(schema.bills.billName));
+
+    const payments =
+      bills.length === 0
+        ? []
+        : await db
+            .select()
+            .from(schema.payments)
+            .where(
+              and(
+                inArray(
+                  schema.payments.billId,
+                  bills.map((b) => b.id),
+                ),
+                gte(schema.payments.dueDate, window.from),
+                lt(schema.payments.dueDate, window.to),
+              ),
+            );
+
+    const rows = billOccurrencesInWindow(bills, payments, window);
 
     return rows.reduce(
       (acc, row) => {

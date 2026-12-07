@@ -87,8 +87,9 @@
   {@const filteredBills = billsByStatus[filter]}
   {@const groupedByDate = filteredBills.reduce(
     (all, cur) => {
-      if (all[cur.dueDate]) all[cur.dueDate].push(cur);
-      else all[cur.dueDate] = [cur];
+      const day = cur.occurrenceDate.getUTCDate();
+      if (all[day]) all[day].push(cur);
+      else all[day] = [cur];
       return all;
     },
     {} as Record<number, typeof filteredBills>,
@@ -351,7 +352,7 @@
                 </Header>
               {/snippet}
               <div class="ml-8 flex flex-col gap-4">
-                {#each dateBills as bill (bill.id)}
+                {#each dateBills as bill (bill.paymentId)}
                   <div
                     role="listitem"
                     class={[

@@ -11,6 +11,7 @@
     type ProgressPins,
   } from '$lib/components/progress/progress.svelte';
   import { makeShowDrawerUtil } from '$lib/util/drawer.svelte';
+  import { occurrenceKey } from '$lib/util/occurrences';
   import { getLastDayOfMonth } from '$utils/date';
   import { formatNumber, ordinalSuffix } from '$utils/numbers';
   import { PencilIcon, PlusIcon, TrashIcon } from 'lucide-svelte';
@@ -93,9 +94,8 @@
     ) as typeof billsByHousehold,
   );
 
-  // Every bill gets a pin, even ones without a payment row yet for the
-  // selected month — its due date is reconstructed from the bill's
-  // due-date-of-month so the progress bar reflects the full picture.
+  // Every occurrence gets a pin, even ones without a payment row yet for the
+  // selected month, so the progress bar reflects the full picture.
   const paymentPins = $derived(
     Object.values(billsByHousehold).flatMap(({ bills }) =>
       bills.map(
@@ -103,17 +103,7 @@
           ({
             status: b.status === 'paid' ? 'paid' : 'pending',
             name: b.billName,
-            date:
-              b.payment?.dueDate ??
-              (selectedMonth
-                ? new Date(
-                    Date.UTC(
-                      selectedMonth.getUTCFullYear(),
-                      selectedMonth.getUTCMonth(),
-                      b.dueDate,
-                    ),
-                  )
-                : new Date()),
+            date: b.occurrenceDate,
           }) satisfies ProgressPins,
       ),
     ),
@@ -437,7 +427,7 @@
 
           {householdName}
         </Header>
-        {#each bills as bill (bill.id)}
+        {#each bills as bill (occurrenceKey(bill))}
           <div
             class="p-5 ml-8 mt-6 rounded-lg variant-filled-surface outline-orange-400"
             role="listitem"
@@ -477,8 +467,8 @@
               {/snippet}
             </Header>
             <p class="text-sm text-secondary-foreground">
-              {householdName} &ndash; {bill.dueDate}{ordinalSuffix(
-                bill.dueDate,
+              {householdName} &ndash; {bill.occurrenceDate.getUTCDate()}{ordinalSuffix(
+                bill.occurrenceDate.getUTCDate(),
               )} &ndash; {formatNumber(bill.amount, bill.currency)}
             </p>
 
