@@ -140,6 +140,115 @@ export function toPostgresInterval(recurrence: string | Duration): string {
 }
 
 /**
+ * The inverse of {@link toPostgresInterval}: turn the `interval` text Postgres
+ * returns for `bills.recurrence` back into a canonical ISO-8601 duration.
+ *
+ * Handles the default `postgres` IntervalStyle (`1 mon`, `3 mons`, `14 days`,
+ * `1 year`) including Postgres' own normalization of month counts into years
+ * (`18 mons` is returned as `1 year 6 mons` -> `P18M`). An ISO-8601 value
+ * (IntervalStyle `iso_8601`) is accepted too. Mixed month + day intervals and
+ * any time component are rejected - the app never writes them.
+ */
+export function fromPostgresInterval(value: string): string {
+  if (typeof value !== 'string') {
+    throw new RecurrenceError(`Interval must be a string, got ${typeof value}`);
+  }
+  const text = value.trim();
+
+  let years = 0;
+  let months = 0;
+  let days = 0;
+
+  const iso = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?$/.exec(text);
+  if (iso && text !== 'P') {
+    years = Number(iso[1] ?? 0);
+    months = Number(iso[2] ?? 0);
+    days = Number(iso[3] ?? 0) * 7 + Number(iso[4] ?? 0);
+  } else {
+    const parts = text.split(/\s+/);
+    if (parts.length === 0 || parts.length % 2 !== 0) {
+      throw new RecurrenceError(
+        `Unsupported interval: ${JSON.stringify(value)}`,
+      );
+    }
+    for (let i = 0; i < parts.length; i += 2) {
+      const amount = parts[i];
+      const unit = parts[i + 1];
+      if (!/^\d+$/.test(amount)) {
+        throw new RecurrenceError(
+          `Unsupported interval: ${JSON.stringify(value)}`,
+        );
+      }
+      const n = Number(amount);
+      if (/^years?$/.test(unit)) years += n;
+      else if (/^mons?$/.test(unit)) months += n;
+      else if (/^days?$/.test(unit)) days += n;
+      else
+        throw new RecurrenceError(
+          `Unsupported interval: ${JSON.stringify(value)}`,
+        );
+    }
+  }
+
+  const totalMonths = years * 12 + months;
+  if (totalMonths > 0 && days > 0) {
+    throw new RecurrenceError(
+      `Recurrence must use exactly one unit: ${JSON.stringify(value)}`,
+    );
+  }
+  if (days > 0) return formatDuration({ unit: 'day', count: days });
+  if (totalMonths > 0 && totalMonths % 12 === 0) {
+    return formatDuration({ unit: 'year', count: totalMonths / 12 });
+  }
+  return formatDuration({ unit: 'month', count: totalMonths });
+}
+
+/**
+ * Highest allowed anchor day-of-month. Enforced by the `bills_anchor_day_chk`
+ * DB constraint for every cadence, so monthly+ bills never land on the
+ * ambiguous 29th-31st.
+ */
+export const MAX_ANCHOR_DAY = 28;
+
+const ANCHOR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Parse a `YYYY-MM-DD` anchor date into a UTC-midnight `Date`. Rejects
+ * malformed strings, impossible dates (`2026-02-30`) and days above
+ * {@link MAX_ANCHOR_DAY}.
+ */
+export function parseAnchorDate(value: string): Date {
+  const match =
+    typeof value === 'string' ? ANCHOR_DATE_RE.exec(value.trim()) : null;
+  if (!match) {
+    throw new RecurrenceError(
+      `Anchor date must be YYYY-MM-DD, got ${JSON.stringify(value)}`,
+    );
+  }
+  const [year, month, day] = match.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new RecurrenceError(`Invalid anchor date: ${JSON.stringify(value)}`);
+  }
+  if (day < 1 || day > MAX_ANCHOR_DAY) {
+    throw new RecurrenceError(
+      `Anchor day must be between 1 and ${MAX_ANCHOR_DAY}, got ${day}`,
+    );
+  }
+  return date;
+}
+
+/** Format a date's UTC calendar day as `YYYY-MM-DD` (a Postgres `date`). */
+export function formatAnchorDate(date: Date): string {
+  const d = toUTCMidnight(date, 'date');
+  return d.toISOString().slice(0, 10);
+}
+
+/**
  * Every occurrence of a bill in the half-open range `[from, to)`.
  *
  * Occurrences are `anchor, anchor + recurrence, anchor + 2*recurrence, ...`;

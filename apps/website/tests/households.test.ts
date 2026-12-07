@@ -187,7 +187,7 @@ test('Household detail Unpaid/Paid filters reflect payment state', async ({
         .getByRole('heading', { name: 'Create new bill' }),
     ).toBeVisible();
     await page.getByLabel('Name').fill(billName);
-    await page.getByLabel('Due date').fill('28');
+    await page.getByLabel('Due day').selectOption('28');
     await page.getByRole('dialog').getByRole('button', { name: 'Add' }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible();
     created = true;

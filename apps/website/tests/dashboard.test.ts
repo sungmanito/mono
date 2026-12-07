@@ -63,7 +63,7 @@ test('Adding new bills works correctly', async ({ page }) => {
     // Fill out the bill form
     await page.getByLabel('Name').fill(billName);
     await page.getByLabel('Amount').fill('100');
-    await page.getByLabel('Due Date').fill('5');
+    await page.getByLabel('Due day').selectOption('5');
 
     await page
       .getByRole('dialog')
