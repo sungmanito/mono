@@ -9,9 +9,6 @@ on:
         description: Runner image; must match the dependent jobs' runner.
         type: string
         default: ubuntu-24.04
-      node-version:
-        type: string
-        default: '24.x'
 
 permissions:
   contents: read
@@ -26,5 +23,4 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-pnpm
         with:
-          node-version: ${{ inputs.node-version }}
           install: 'true'
