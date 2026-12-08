@@ -310,7 +310,7 @@
                       {bill.billName}
                     </div>
                     <div class="text-gray-700 text-sm">
-                      Due: {bill.dueDate}
+                      Due: {bill.occurrenceDate.getUTCDate()}
                     </div>
                     <div class="text-gray-700 text-sm">
                       {bill.householdName}

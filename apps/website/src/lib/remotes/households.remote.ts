@@ -12,9 +12,11 @@ import {
   countDistinct,
   eq,
   getTableColumns,
+  gte,
   inArray,
   isNull,
   like,
+  lt,
   or,
   sql,
 } from 'drizzle-orm';
@@ -143,7 +145,10 @@ export const getUserBillsByHousehold = query(async () => {
     .select()
     .from(schema.bills)
     .where(inArray(schema.bills.householdId, ids))
-    .orderBy(asc(schema.bills.dueDate), asc(schema.bills.billName));
+    .orderBy(
+      sql`extract(day from ${schema.bills.anchorDate})`,
+      asc(schema.bills.billName),
+    );
   return bills.reduce(
     (all, cur) => {
       if (!all[cur.householdId]) all[cur.householdId] = [cur];
@@ -168,7 +173,10 @@ export const getHouseholdDetail = query(ulidValidator, async (id) => {
       isPaid: sql<boolean>`${schema.payments.paidAt} is not null`,
       paymentId: schema.payments.id,
       paidAt: schema.payments.paidAt,
-      pastDue: sql<boolean>`${schema.payments.paidAt} is null and ${schema.bills.dueDate} < extract(day from now())`,
+      // The stub's own date is the occurrence date - a bill can have several
+      // stubs in a month (weekly) or none (quarterly, off-months).
+      occurrenceDate: schema.payments.dueDate,
+      pastDue: sql<boolean>`${schema.payments.paidAt} is null and ${schema.payments.dueDate} < current_date`,
       hasProof: sql<boolean>`${schema.payments.paidAt} is not null and ${schema.payments.proofImage} is not null`,
     })
     .from(schema.bills)
@@ -176,11 +184,15 @@ export const getHouseholdDetail = query(ulidValidator, async (id) => {
       schema.payments,
       and(
         eq(schema.payments.billId, schema.bills.id),
-        sql`extract(month from ${schema.payments.dueDate}) = extract(month from now())`,
-        sql`extract(year from ${schema.payments.dueDate}) = extract(year from now())`,
+        gte(schema.payments.dueDate, sql`date_trunc('month', current_date)`),
+        lt(
+          schema.payments.dueDate,
+          sql`date_trunc('month', current_date) + interval '1 month'`,
+        ),
       ),
     )
-    .where(eq(schema.bills.householdId, id));
+    .where(eq(schema.bills.householdId, id))
+    .orderBy(asc(schema.payments.dueDate), asc(schema.bills.billName));
   const invites = await db
     .select()
     .from(schema.invites)
